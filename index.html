@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+<meta name="theme-color" content="#00d4ff"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="WindMonitor"/>
+<meta name="description" content="Real-time ESP32 wind turbine sensor dashboard"/>
+
+<title>WindMonitor</title>
+<link rel="manifest" href="manifest.json"/>
+<link rel="apple-touch-icon" href="icon-192.png"/>
+
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Exo+2:wght@300;400;600;800&display=swap" rel="stylesheet"/>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+
+<style>
+/* ══════════════════════════════════════════════
+   TOKENS & RESET
+══════════════════════════════════════════════ */
+:root {
+  --bg:        #050d1a;
+  --panel:     #0a1628;
+  --panel2:    #0c1e35;
+  --border:    #0e2a4a;
+  --accent:    #00d4ff;
+  --accent3:   #39ff14;
+  --muted:     #4a6a8a;
+  --text:      #c8e0f4;
+  --font-mono: 'Share Tech Mono', monospace;
+  --font-main: 'Exo 2', sans-serif;
+
+  /* Safe area insets for Android notches */
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+
+  --header-h: 56px;
+  --nav-h:    60px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+html, body {
+  height: 100%; width: 100%;
+  overflow: hidden;
+  font-family: var(--font-main);
+  background: var(--bg);
+  color: var(--text);
+  overscroll-behavior: none;
+}
+
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background-image:
+    linear-gradient(rgba(0,212,255,.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0,212,255,.03) 1px, transparent 1px);
+  background-size: 40px 40px;
+  pointer-events: none; z-index: 0;
+}
+
+/* ══════════════════════════════════════════════
+   APP SHELL
+══════════════════════════════════════════════ */
+#app {
+  display: flex; flex-direction: column;
+  height: 100%;
+  padding-top: var(--sat);
+  padding-bottom: var(--sab);
+  padding-left: var(--sal);
+  padding-right: var(--sar);
+}
+
+/* ── HEADER ─────────────────────────────────── */
+header {
+  height: var(--header-h);
+  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 16px;
+  background: rgba(5,13,26,.97);
+  border-bottom: 1px solid var(--border);
+  position: relative; z-index: 100;
+}
+
+.logo { display: flex; align-items: center; gap: 10px; }
+.logo-icon {
+  width: 34px; height: 34px;
+  border: 2px solid var(--accent); border-radius: 8px;
+  display: flex; align-items: center; justify-content: center; font-size: 18px;
+  box-shadow: 0 0 14px rgba(0,212,255,.4);
+  animation: glow 3s ease-in-out infinite;
+}
+@keyframes glow {
+  0%,100% { box-shadow: 0 0 12px rgba(0,212,255,.3); }
+  50%      { box-shadow: 0 0 24px rgba(0,212,255,.7); }
+}
+.logo-text h1 { font-size: .95rem; font-weight: 800; letter-spacing:.06em; color:#fff; text-transform:uppercase; }
+.logo-text h1 span { color: var(--accent); }
+.logo-text p  { font-family: var(--font-mono); font-size: .55rem; color: var(--muted); }
+
+.header-right { display: flex; align-items: center; gap: 10px; }
+
+.status-pill {
+  display: flex; align-items: center; gap: 6px;
+  background: rgba(0,0,0,.3); border: 1px solid var(--border);
+  border-radius: 20px; padding: 4px 10px;
+  font-family: var(--font-mono); font-size: .62rem;
+}
+.status-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent3); box-shadow: 0 0 7px var(--accent3);
+  animation: blink 1.4s step-start infinite;
+}
+.status-dot.idle  { background: var(--muted); box-shadow: none; animation: none; }
+.status-dot.error { background: #ff4444; box-shadow: 0 0 7px #ff4444; animation: none; }
+@keyframes blink { 50%{opacity:.15} }
+
+.icon-btn {
+  width: 36px; height: 36px;
+  background: rgba(0,212,255,.08);
+  border: 1px solid var(--border); border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 16px; cursor: pointer; transition: all .2s;
+  color: var(--accent);
+}
+.icon-btn:active { background: rgba(0,212,255,.2); transform: scale(.93); }
+
+/* ── PAGE CONTAINER ─────────────────────────── */
+.pages {
+  flex: 1; overflow: hidden; position: relative; z-index: 5;
+}
+
+.page {
+  position: absolute; inset: 0;
+  overflow-y: auto; overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  display: none; flex-direction: column;
+  padding-bottom: 8px;
+}
+.page.active { display: flex; }
+.page::-webkit-scrollbar { display: none; }
+
+/* ── BOTTOM NAV ─────────────────────────────── */
+nav {
+  height: var(--nav-h);
+  flex-shrink: 0;
+  display: flex;
+  background: rgba(10,22,40,.98);
+  border-top: 1px solid var(--border);
+  position: relative; z-index: 100;
+}
+
+.nav-tab {
+  flex: 1; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 3px;
+  cursor: pointer; transition: all .2s;
+  border: none; background: transparent; color: var(--muted);
+  font-family: var(--font-mono); font-size: .58rem; letter-spacing: .05em;
+  padding: 0;
+}
+.nav-tab .nav-icon { font-size: 1.3rem; line-height: 1; }
+.nav-tab.active { color: var(--accent); }
+.nav-tab.active .nav-icon { filter: drop-shadow(0 0 6px var(--accent)); }
+.nav-tab:active { transform: scale(.9); }
+
+/* ── INSTALL BANNER ─────────────────────────── */
+#install-banner {
+  display: none;
+  margin: 10px 14px 0;
+  background: linear-gradient(135deg, rgba(0,212,255,.12), rgba(0,212,255,.06));
+  border: 1px solid rgba(0,212,255,.35);
+  border-radius: 10px; padding: 12px 14px;
+  flex-direction: row; align-items: center; gap: 12px;
+  flex-shrink: 0;
+}
+#install-banner.show { display: flex; }
+#install-banner p { flex:1; font-family:var(--font-mono); font-size:.68rem; color:var(--text); line-height:1.5; }
+.install-btn {
+  background: var(--accent); color: #050d1a;
+  border: none; border-radius: 6px; padding: 8px 14px;
+  font-family: var(--font-mono); font-size: .68rem; font-weight: 700;
+  cursor: pointer; white-space: nowrap;
+}
+.dismiss-btn {
+  background: transparent; border: none; color: var(--muted);
+  font-size: 1rem; cursor: pointer; padding: 4px;
+}
+
+/* ══════════════════════════════════════════════
+   PAGE: DASHBOARD
+══════════════════════════════════════════════ */
+.dash-toolbar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 14px 6px; flex-shrink: 0;
+}
+.dash-toolbar select {
+  background: rgba(0,0,0,.4); border: 1px solid var(--border);
+  color: var(--text); font-family: var(--font-mono); font-size: .66rem;
+  padding: 6px 8px; border-radius: 6px; outline: none; flex: 1;
+}
+.dash-toolbar .tb-btn {
+  background: rgba(0,212,255,.1); border: 1px solid var(--accent);
+  color: var(--accent); font-family: var(--font-mono); font-size: .66rem;
+  padding: 6px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+  transition: all .15s;
+}
+.dash-toolbar .tb-btn:active { background: rgba(0,212,255,.25); transform: scale(.95); }
+
+#charts-grid {
+  padding: 8px 14px 14px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+
+.chart-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px; overflow: hidden;
+}
+.card-header {
+  padding: 10px 14px 7px;
+  border-bottom: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 5px;
+}
+.card-title {
+  font-size: .75rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .09em; color: var(--accent);
+}
+.card-legend {
+  display: flex; flex-wrap: wrap; gap: 4px 10px;
+}
+.legend-pill {
+  display: flex; align-items: center; gap: 4px;
+  font-family: var(--font-mono); font-size: .58rem; color: var(--muted);
+}
+.legend-swatch { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+
+.chart-wrap { padding: 8px 10px 10px; height: 210px; position: relative; }
+canvas { display:block; width:100%!important; height:100%!important; }
+
+.empty-state {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  height: 160px; gap: 6px;
+  font-family: var(--font-mono); font-size: .7rem; color: var(--muted); text-align: center;
+}
+
+.welcome-card {
+  margin: 14px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  padding: 28px 20px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+}
+.welcome-card .w-icon { font-size: 3rem; }
+.welcome-card h2 { font-size: 1rem; font-weight: 700; color: var(--text); }
+.welcome-card p  { font-family: var(--font-mono); font-size: .68rem; color: var(--muted); line-height: 1.7; }
+.welcome-card .steps { text-align:left; font-family:var(--font-mono); font-size:.66rem; color:var(--muted); line-height:2.1; }
+.welcome-card .steps span { color: var(--accent); }
+.go-btn {
+  background: rgba(0,212,255,.12); border: 1px solid var(--accent);
+  color: var(--accent); font-family: var(--font-mono); font-size: .72rem;
+  padding: 10px 24px; border-radius: 8px; cursor: pointer; margin-top: 4px;
+  transition: all .2s;
+}
+.go-btn:active { background: rgba(0,212,255,.25); }
+
+/* ══════════════════════════════════════════════
+   PAGE: SOURCES
+══════════════════════════════════════════════ */
+.sources-toolbar {
+  display: flex; gap: 8px; padding: 12px 14px 8px; flex-shrink: 0;
+}
+.s-btn {
+  flex: 1; background: transparent;
+  border: 1px solid var(--border); color: var(--text);
+  font-family: var(--font-mono); font-size: .67rem;
+  padding: 9px 6px; border-radius: 8px; cursor: pointer;
+  transition: all .18s; text-align: center; white-space: nowrap;
+}
+.s-btn:active { transform: scale(.95); }
+.s-btn.primary { border-color: var(--accent); color: var(--accent); background: rgba(0,212,255,.08); font-weight:600; }
+.s-btn.primary:active { background: rgba(0,212,255,.2); }
+.s-btn:disabled { opacity:.3; cursor:not-allowed; }
+
+#sources-count-bar {
+  padding: 0 14px 6px;
+  font-family: var(--font-mono); font-size: .62rem; color: var(--muted);
+}
+
+#sources-list {
+  padding: 0 14px 14px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+
+.src-card {
+  background: var(--panel2); border: 1px solid var(--border);
+  border-radius: 10px; overflow: hidden; transition: border-color .2s;
+}
+.src-card.has-data  { border-left: 3px solid rgba(57,255,20,.65); }
+.src-card.has-error { border-left: 3px solid rgba(255,68,68,.55); }
+
+.src-head {
+  display: flex; align-items: center; gap: 9px;
+  padding: 12px 13px; cursor: pointer; user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.src-swatch { width: 10px; height: 10px; border-radius: 50%; flex-shrink:0; }
+.src-num  { font-family:var(--font-mono); font-size:.62rem; color:var(--muted); flex-shrink:0; min-width:22px; }
+.src-name { flex:1; font-family:var(--font-mono); font-size:.72rem; color:var(--text);
+            white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.src-chevron { font-size:.6rem; color:var(--muted); flex-shrink:0; transition:transform .2s; }
+.src-card.open .src-chevron { transform:rotate(180deg); }
+
+.src-body {
+  display: none; padding: 0 13px 13px; flex-direction: column; gap: 8px;
+}
+.src-card.open .src-body { display: flex; }
+
+.field-label { font-family:var(--font-mono); font-size:.58rem; color:var(--muted);
+               text-transform:uppercase; letter-spacing:.08em; }
+
+.src-input {
+  width: 100%; background: rgba(0,0,0,.45);
+  border: 1px solid var(--border); color: var(--text);
+  font-family: var(--font-mono); font-size: .68rem;
+  padding: 9px 10px; border-radius: 6px; outline: none;
+  transition: border-color .2s;
+  /* Mobile: disable autocorrect */
+  autocomplete: off; autocorrect: off; autocapitalize: off; spellcheck: false;
+}
+.src-input:focus { border-color: var(--accent); }
+
+.src-row { display: flex; gap: 7px; align-items: stretch; }
+.src-select {
+  flex: 1; background: rgba(0,0,0,.45);
+  border: 1px solid var(--border); color: var(--text);
+  font-family: var(--font-mono); font-size: .67rem;
+  padding: 8px 8px; border-radius: 6px; outline: none; min-width:0;
+}
+.src-select:focus { border-color: var(--accent); }
+
+.mini-btn {
+  background: transparent; border: 1px solid var(--border);
+  color: var(--muted); font-family: var(--font-mono); font-size: .62rem;
+  padding: 8px 10px; border-radius: 6px; cursor: pointer;
+  transition: all .15s; white-space: nowrap; flex-shrink:0;
+  min-height: 38px; display:flex; align-items:center;
+}
+.mini-btn:active { transform: scale(.93); }
+.mini-btn.accent { border-color: rgba(0,212,255,.4); color: var(--accent); }
+.mini-btn.accent:active { background: rgba(0,212,255,.1); }
+.mini-btn.danger { border-color: rgba(255,68,68,.35); color:#ff7777; }
+.mini-btn.danger:active { background: rgba(255,68,68,.1); }
+
+.src-msg { font-family:var(--font-mono); font-size:.62rem; padding:2px 0; }
+.src-msg.ok    { color: var(--accent3); }
+.src-msg.error { color: #ff7777; word-break:break-all; }
+
+.empty-sources {
+  padding: 32px 20px; text-align: center;
+  font-family: var(--font-mono); font-size: .72rem; color: var(--muted); line-height: 2;
+}
+
+/* ══════════════════════════════════════════════
+   PAGE: SETTINGS
+══════════════════════════════════════════════ */
+.settings-section {
+  margin: 14px 14px 0;
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 12px; overflow: hidden;
+}
+.settings-section-title {
+  padding: 11px 15px 8px;
+  font-family: var(--font-mono); font-size: .62rem; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .1em;
+  border-bottom: 1px solid var(--border);
+}
+.settings-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 13px 15px; border-bottom: 1px solid var(--border);
+  gap: 12px;
+}
+.settings-row:last-child { border-bottom: none; }
+.settings-row label { font-size: .82rem; color: var(--text); flex:1; }
+.settings-row small { font-family:var(--font-mono); font-size:.6rem; color:var(--muted); display:block; margin-top:2px; }
+.settings-select {
+  background: rgba(0,0,0,.4); border: 1px solid var(--border);
+  color: var(--text); font-family: var(--font-mono); font-size: .68rem;
+  padding: 7px 9px; border-radius: 6px; outline: none;
+}
+.settings-select:focus { border-color: var(--accent); }
+
+.about-card {
+  margin: 14px;
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 12px; padding: 18px 16px;
+  font-family: var(--font-mono); font-size: .68rem; color: var(--muted); line-height: 1.9;
+}
+.about-card strong { color: var(--accent); }
+
+/* ══════════════════════════════════════════════
+   TOAST
+══════════════════════════════════════════════ */
+#toast {
+  position: fixed; bottom: calc(var(--nav-h) + 14px + var(--sab)); left: 50%;
+  transform: translateX(-50%) translateY(10px);
+  background: var(--panel2); border: 1px solid var(--accent);
+  color: var(--text); font-family: var(--font-mono); font-size: .72rem;
+  padding: 9px 18px; border-radius: 20px;
+  box-shadow: 0 4px 20px rgba(0,212,255,.2);
+  white-space: nowrap; opacity: 0; transition: all .25s; pointer-events:none; z-index:999;
+}
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+
+<body>
+<div id="app">
+
+  <!-- ── HEADER ─────────────────────────────────── -->
+  <header>
+    <div class="logo">
+      <div class="logo-icon">🌀</div>
+      <div class="logo-text">
+        <h1>Wind<span>Monitor</span></h1>
+        <p>ESP32 REAL-TIME DASHBOARD</p>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="status-pill">
+        <div class="status-dot idle" id="status-dot"></div>
+        <span id="status-text">IDLE</span>
+      </div>
+      <div class="icon-btn" onclick="fetchAll()" title="Refresh">↻</div>
+    </div>
+  </header>
+
+  <!-- ── PAGES ──────────────────────────────────── -->
+  <div class="pages">
+
+    <!-- DASHBOARD PAGE -->
+    <div class="page active" id="page-dashboard">
+      <div id="install-banner">
+        <p>📲 Install WindMonitor as an app on your home screen!</p>
+        <button class="install-btn" onclick="installPWA()">INSTALL</button>
+        <button class="dismiss-btn" onclick="dismissInstall()">✕</button>
+      </div>
+
+      <div class="dash-toolbar">
+        <select id="interval-select" onchange="setAutoRefresh()">
+          <option value="0">Auto-refresh: OFF</option>
+          <option value="10">Auto-refresh: 10s</option>
+          <option value="30" selected>Auto-refresh: 30s</option>
+          <option value="60">Auto-refresh: 1 min</option>
+          <option value="120">Auto-refresh: 2 min</option>
+          <option value="300">Auto-refresh: 5 min</option>
+        </select>
+        <button class="tb-btn" onclick="fetchAll()">▶ LOAD</button>
+      </div>
+
+      <div id="charts-grid">
+        <div class="welcome-card">
+          <div class="w-icon">🌬️</div>
+          <h2>No data loaded yet</h2>
+          <p>Add your Google Sheet sources, then tap LOAD.</p>
+          <div class="steps">
+            <span>①</span> Go to the Sources tab<br>
+            <span>②</span> Paste your Web App URL<br>
+            <span>③</span> Tap LIST → select a date<br>
+            <span>④</span> Come back here and tap ▶ LOAD
+          </div>
+          <button class="go-btn" onclick="switchPage('sources')">GO TO SOURCES →</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- SOURCES PAGE -->
+    <div class="page" id="page-sources">
+      <div class="sources-toolbar">
+        <button class="s-btn primary" id="add-src-btn" onclick="addSource()">＋ ADD SOURCE</button>
+        <button class="s-btn" onclick="fetchAll(); switchPage('dashboard')">▶ LOAD ALL</button>
+        <button class="s-btn" onclick="clearAllSources()" style="flex:0;padding:9px 12px;" title="Clear all">⊘</button>
+      </div>
+      <div id="sources-count-bar">0 / 12 sources</div>
+      <div id="sources-list">
+        <div class="empty-sources">No sources added yet.<br>Tap ＋ ADD SOURCE to begin.</div>
+      </div>
+    </div>
+
+    <!-- SETTINGS PAGE -->
+    <div class="page" id="page-settings">
+      <div class="settings-section">
+        <div class="settings-section-title">Display</div>
+        <div class="settings-row">
+          <div>
+            <label>Auto-refresh interval</label>
+            <small>How often to fetch new sensor data</small>
+          </div>
+          <select class="settings-select" onchange="document.getElementById('interval-select').value=this.value; setAutoRefresh();">
+            <option value="0">Off</option>
+            <option value="10">10 seconds</option>
+            <option value="30" selected>30 seconds</option>
+            <option value="60">1 minute</option>
+            <option value="120">2 minutes</option>
+            <option value="300">5 minutes</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-section-title">Data</div>
+        <div class="settings-row">
+          <div>
+            <label>Clear all sources</label>
+            <small>Remove all configured Google Sheet sources</small>
+          </div>
+          <button class="mini-btn danger" onclick="clearAllSources()">CLEAR</button>
+        </div>
+        <div class="settings-row">
+          <div>
+            <label>Reload saved sources</label>
+            <small>Re-fetch data from all configured sources</small>
+          </div>
+          <button class="mini-btn accent" onclick="fetchAll()">RELOAD</button>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-section-title">App</div>
+        <div class="settings-row">
+          <div>
+            <label>Install as Android App</label>
+            <small>Add to home screen for native app experience</small>
+          </div>
+          <button class="mini-btn accent" onclick="installPWA()" id="install-settings-btn">INSTALL</button>
+        </div>
+        <div class="settings-row">
+          <div>
+            <label>Last updated</label>
+          </div>
+          <span id="settings-last-update" style="font-family:var(--font-mono);font-size:.65rem;color:var(--muted);">—</span>
+        </div>
+      </div>
+
+      <div class="about-card">
+        <strong>WindMonitor PWA</strong><br>
+        ESP32 Multi-Sensor Wind Turbine Dashboard<br><br>
+        Sensors: Anemometer · INA226 · IR RPM · MPU6050<br>
+        Metrics: Power · Wind · RPM · Voltage · Current<br>
+        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Efficiency · TSR · Vibration · Strouhal<br><br>
+        Up to 12 simultaneous Google Sheet sources.<br>
+        Data via JSONP + corsproxy.io fallback.
+      </div>
+    </div>
+
+  </div><!-- /pages -->
+
+  <!-- ── BOTTOM NAV ─────────────────────────────── -->
+  <nav>
+    <button class="nav-tab active" id="tab-dashboard" onclick="switchPage('dashboard')">
+      <span class="nav-icon">📊</span>
+      CHARTS
+    </button>
+    <button class="nav-tab" id="tab-sources" onclick="switchPage('sources')">
+      <span class="nav-icon">🔗</span>
+      SOURCES
+    </button>
+    <button class="nav-tab" id="tab-settings" onclick="switchPage('settings')">
+      <span class="nav-icon">⚙️</span>
+      SETTINGS
+    </button>
+  </nav>
+
+</div><!-- /app -->
+
+<div id="toast"></div>
+
+<script>
+// ═══════════════════════════════════════════════════
+//  12-COLOUR PALETTE
+// ═══════════════════════════════════════════════════
+const SOURCE_COLORS = [
+  { stroke:'#00d4ff', fill:'rgba(0,212,255,.09)'   },
+  { stroke:'#ff6b35', fill:'rgba(255,107,53,.09)'  },
+  { stroke:'#39ff14', fill:'rgba(57,255,20,.09)'   },
+  { stroke:'#bf5fff', fill:'rgba(191,95,255,.09)'  },
+  { stroke:'#ffd700', fill:'rgba(255,215,0,.09)'   },
+  { stroke:'#ff2d78', fill:'rgba(255,45,120,.09)'  },
+  { stroke:'#00ffa3', fill:'rgba(0,255,163,.09)'   },
+  { stroke:'#ff9500', fill:'rgba(255,149,0,.09)'   },
+  { stroke:'#4fc3f7', fill:'rgba(79,195,247,.09)'  },
+  { stroke:'#f06292', fill:'rgba(240,98,146,.09)'  },
+  { stroke:'#a5d6a7', fill:'rgba(165,214,167,.09)' },
+  { stroke:'#ff6e6e', fill:'rgba(255,110,110,.09)' },
+];
+
+const MAX_SOURCES = 12;
+
+// ═══════════════════════════════════════════════════
+//  CHART GROUPS
+// ═══════════════════════════════════════════════════
+const CHART_GROUPS = [
+  { id:'power',      title:'⚡ Power — Actual vs Theoretical', unit:'mW',
+    keys:['Actual Power (mW)','Theoretical Power (mW)'],
+    subLabels:['Actual','Theoretical'], multiLine:true },
+  { id:'wind',       title:'💨 Wind Speed',              unit:'m/s', keys:['Wind Speed (m/s)'],   multiLine:false },
+  { id:'rpm',        title:'🔄 RPM',                     unit:'RPM', keys:['RPM'],                multiLine:false },
+  { id:'electrical', title:'🔋 Voltage & Current',       unit:'V / mA',
+    keys:['Voltage (V)','Current (mA)'], subLabels:['Voltage (V)','Current (mA)'], multiLine:true },
+  { id:'efficiency', title:'📊 Efficiency',              unit:'%',   keys:['Efficiency (%)'],     multiLine:false },
+  { id:'tsr',        title:'🌪️ Tip Speed Ratio (TSR)',   unit:'',    keys:['TSR'],                multiLine:false },
+  { id:'vibration',  title:'📳 Vibration X / Y / Z',    unit:'Hz',
+    keys:['Vib X (Hz)','Vib Y (Hz)','Vib Z (Hz)'], subLabels:['X','Y','Z'], multiLine:true },
+  { id:'strouhal',   title:'〰️ Strouhal Number',         unit:'',    keys:['Strouhal Number'],    multiLine:false },
+];
+
+// ═══════════════════════════════════════════════════
+//  STATE
+// ═══════════════════════════════════════════════════
+let sources     = [];
+let sourceCount = 0;
+let chartMap    = {};
+let autoTimer   = null;
+let currentPage = 'dashboard';
+let deferredInstallPrompt = null;
+
+// ═══════════════════════════════════════════════════
+//  NAVIGATION
+// ═══════════════════════════════════════════════════
+function switchPage(name) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
+  document.getElementById('page-' + name).classList.add('active');
+  document.getElementById('tab-' + name).classList.add('active');
+  currentPage = name;
+}
+
+// ═══════════════════════════════════════════════════
+//  PWA INSTALL
+// ═══════════════════════════════════════════════════
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  // Show install banner on dashboard
+  const banner = document.getElementById('install-banner');
+  if (banner) banner.classList.add('show');
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  const banner = document.getElementById('install-banner');
+  if (banner) banner.classList.remove('show');
+  showToast('✓ App installed successfully!');
+});
+
+function installPWA() {
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    deferredInstallPrompt.userChoice.then(result => {
+      if (result.outcome === 'accepted') showToast('✓ Installing WindMonitor…');
+      deferredInstallPrompt = null;
+    });
+  } else {
+    showToast('Open in Chrome and use "Add to Home Screen"');
+  }
+}
+
+function dismissInstall() {
+  document.getElementById('install-banner').classList.remove('show');
+}
+
+// ═══════════════════════════════════════════════════
+//  SOURCE MANAGEMENT
+// ═══════════════════════════════════════════════════
+function addSource(url = '', sheetName = '') {
+  if (sources.length >= MAX_SOURCES) { showToast('Maximum 12 sources reached.'); return; }
+  const id       = ++sourceCount;
+  const colorIdx = sources.length % SOURCE_COLORS.length;
+  sources.push({ id, url, sheetName, colorIdx, sheets:[], data:null, error:null, open:true });
+  saveSources();
+  renderSourcesList();
+  // Scroll to new card
+  setTimeout(() => {
+    const card = document.getElementById('src-' + id);
+    if (card) card.scrollIntoView({ behavior:'smooth', block:'nearest' });
+  }, 60);
+}
+
+function removeSource(id) {
+  sources = sources.filter(s => s.id !== id);
+  sources.forEach((s,i) => { s.colorIdx = i % SOURCE_COLORS.length; });
+  saveSources();
+  renderSourcesList();
+  redrawCharts();
+}
+
+function clearAllSources() {
+  if (!sources.length) return;
+  if (!confirm('Remove all sources?')) return;
+  sources = [];
+  saveSources();
+  renderSourcesList();
+  redrawCharts();
+}
+
+function toggleSrcCard(id) {
+  const s = sources.find(s => s.id === id);
+  if (s) { s.open = !s.open; renderSourcesList(); }
+}
+
+function updateURL(id, val) {
+  const s = sources.find(s => s.id === id);
+  if (s) { s.url = val.trim(); s.sheets=[]; s.sheetName=''; s.data=null; s.error=null; }
+}
+
+function updateSheet(id, val) {
+  const s = sources.find(s => s.id === id);
+  if (s) { s.sheetName = val; saveSources(); }
+}
+
+async function loadSheetList(id) {
+  const src = sources.find(s => s.id === id);
+  if (!src || !src.url) { showToast('Enter a URL first.'); return; }
+  const btn = document.getElementById('list-btn-' + id);
+  if (btn) { btn.textContent='…'; btn.disabled=true; }
+  try {
+    const sep  = src.url.includes('?') ? '&' : '?';
+    const data = await fetchJSON(src.url + sep + 'action=listSheets');
+    src.sheets = data.sheets || [];
+    if (src.sheets.length && !src.sheetName) src.sheetName = src.sheets[src.sheets.length - 1];
+    saveSources();
+    renderSourcesList();
+    showToast(`S${id}: ${src.sheets.length} sheet(s) found`);
+  } catch(e) {
+    showToast('Error: ' + e.message);
+  } finally {
+    const b = document.getElementById('list-btn-' + id);
+    if (b) { b.textContent='LIST'; b.disabled=false; }
+  }
+}
+
+function renderSourcesList() {
+  const list   = document.getElementById('sources-list');
+  const count  = document.getElementById('sources-count-bar');
+  const addBtn = document.getElementById('add-src-btn');
+
+  count.textContent = `${sources.length} / ${MAX_SOURCES} sources configured`;
+  if (addBtn) addBtn.disabled = sources.length >= MAX_SOURCES;
+
+  if (!sources.length) {
+    list.innerHTML = '<div class="empty-sources">No sources added yet.<br>Tap ＋ ADD SOURCE to begin.</div>';
+    return;
+  }
+
+  list.innerHTML = '';
+  sources.forEach(src => {
+    const color  = SOURCE_COLORS[src.colorIdx];
+    const label  = src.sheetName || (src.url ? 'URL configured' : 'Empty');
+    const status = src.data  ? `<span style="color:#39ff14">✓</span>` :
+                   src.error ? `<span style="color:#ff5555">✗</span>` : '';
+
+    const card = document.createElement('div');
+    card.className = 'src-card' +
+      (src.data  ? ' has-data'  : '') +
+      (src.error ? ' has-error' : '') +
+      (src.open  ? ' open'      : '');
+    card.id = 'src-' + src.id;
+
+    card.innerHTML = `
+      <div class="src-head" onclick="toggleSrcCard(${src.id})">
+        <div class="src-swatch" style="background:${color.stroke};box-shadow:0 0 6px ${color.stroke}66;"></div>
+        <span class="src-num">S${src.id}</span>
+        <span class="src-name">${esc(label)}</span>
+        <span style="font-size:.68rem;flex-shrink:0;">${status}</span>
+        <span class="src-chevron">▾</span>
+      </div>
+      <div class="src-body">
+        <div class="field-label">Web App URL</div>
+        <input class="src-input" type="url" inputmode="url"
+          placeholder="https://script.google.com/macros/s/…/exec"
+          value="${esc(src.url)}"
+          autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+          onchange="updateURL(${src.id}, this.value)"
+          onblur="updateURL(${src.id}, this.value); saveSources();"/>
+        <div class="field-label">Date Sheet</div>
+        <div class="src-row">
+          <select class="src-select" id="sheet-sel-${src.id}"
+                  onchange="updateSheet(${src.id}, this.value)">
+            <option value="">— select sheet —</option>
+            ${src.sheets.map(s=>`<option value="${esc(s)}" ${s===src.sheetName?'selected':''}>${esc(s)}</option>`).join('')}
+          </select>
+          <button class="mini-btn accent" id="list-btn-${src.id}"
+                  onclick="loadSheetList(${src.id})">LIST</button>
+          <button class="mini-btn danger"
+                  onclick="removeSource(${src.id})">✕</button>
+        </div>
+        ${src.error ? `<div class="src-msg error">⚠ ${esc(src.error)}</div>` : ''}
+        ${src.data  ? `<div class="src-msg ok">✓ ${src.data.rows.length} rows loaded</div>` : ''}
+      </div>`;
+    list.appendChild(card);
+  });
+}
+
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// ═══════════════════════════════════════════════════
+//  PERSIST SOURCES (localStorage)
+// ═══════════════════════════════════════════════════
+function saveSources() {
+  try {
+    const save = sources.map(s => ({ id:s.id, url:s.url, sheetName:s.sheetName, colorIdx:s.colorIdx, sheets:s.sheets }));
+    localStorage.setItem('wm_sources', JSON.stringify(save));
+    localStorage.setItem('wm_sourceCount', String(sourceCount));
+  } catch(e) {}
+}
+
+function loadSources() {
+  try {
+    const raw = localStorage.getItem('wm_sources');
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    sourceCount  = parseInt(localStorage.getItem('wm_sourceCount') || '0');
+    sources = saved.map(s => ({ ...s, data:null, error:null, open:false }));
+  } catch(e) {}
+}
+
+// ═══════════════════════════════════════════════════
+//  FETCH
+// ═══════════════════════════════════════════════════
+function fetchJSON(url) {
+  return jsonpFetch(url).catch(() => proxyFetch(url));
+}
+
+function jsonpFetch(url) {
+  return new Promise((resolve, reject) => {
+    const cbName = '_cb_' + Math.random().toString(36).slice(2);
+    const script = document.createElement('script');
+    const timer  = setTimeout(() => { cleanup(); reject(new Error('JSONP timeout')); }, 12000);
+    window[cbName] = (data) => { cleanup(); resolve(data); };
+    function cleanup() {
+      clearTimeout(timer); delete window[cbName];
+      if (script.parentNode) script.parentNode.removeChild(script);
+    }
+    const sep = url.includes('?') ? '&' : '?';
+    script.src = url + sep + 'callback=' + cbName;
+    script.onerror = () => { cleanup(); reject(new Error('JSONP error')); };
+    document.head.appendChild(script);
+  });
+}
+
+async function proxyFetch(url) {
+  const proxies = ['https://corsproxy.io/?', 'https://api.allorigins.win/raw?url='];
+  let lastErr;
+  for (const proxy of proxies) {
+    try {
+      const res = await fetch(proxy + encodeURIComponent(url));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.json();
+    } catch(e) { lastErr = e; }
+  }
+  throw new Error('All fetch methods failed: ' + lastErr?.message);
+}
+
+async function fetchAll() {
+  const configured = sources.filter(s => s.url && s.sheetName);
+  if (!configured.length) {
+    showToast('No sources configured — go to Sources tab');
+    return;
+  }
+  setStatus('loading');
+  const results = await Promise.allSettled(configured.map(fetchSource));
+  configured.forEach((src, i) => {
+    const orig = sources.find(s => s.id === src.id);
+    if (!orig) return;
+    if (results[i].status === 'fulfilled') { orig.data = results[i].value; orig.error = null; }
+    else { orig.data = null; orig.error = results[i].reason?.message || 'Unknown error'; }
+  });
+  renderSourcesList();
+  redrawCharts();
+  const ok  = results.filter(r => r.status === 'fulfilled').length;
+  const now = new Date().toLocaleTimeString();
+  document.getElementById('settings-last-update').textContent = now;
+  setStatus(ok > 0 ? 'live' : 'error');
+  showToast(`${ok}/${configured.length} source(s) loaded`);
+}
+
+async function fetchSource(src) {
+  if (!src.url)       throw new Error('No URL');
+  if (!src.sheetName) throw new Error('No sheet selected');
+  const sep  = src.url.includes('?') ? '&' : '?';
+  const data = await fetchJSON(src.url + sep + 'action=getData&sheetName=' + encodeURIComponent(src.sheetName));
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+
+// ═══════════════════════════════════════════════════
+//  CHARTS
+// ═══════════════════════════════════════════════════
+const BASE_OPTS = {
+  responsive: true, maintainAspectRatio: false, animation: { duration: 300 },
+  interaction: { mode: 'index', intersect: false },
+  plugins: {
+    legend: {
+      display: true,
+      labels: { color:'#4a6a8a', font:{ family:"'Share Tech Mono'", size:8 }, boxWidth:8, padding:6 },
+      maxHeight: 50,
+    },
+    tooltip: {
+      backgroundColor:'rgba(10,22,40,.97)', borderColor:'#0e2a4a', borderWidth:1,
+      titleColor:'#00d4ff', bodyColor:'#c8e0f4',
+      titleFont:{ family:"'Share Tech Mono'", size:9 },
+      bodyFont: { family:"'Share Tech Mono'", size:8 }, padding:7,
+    },
+  },
+  scales: {
+    x: {
+      type:'time',
+      time:{ tooltipFormat:'HH:mm:ss', displayFormats:{ second:'HH:mm:ss', minute:'HH:mm', hour:'HH:mm' } },
+      ticks:{ color:'#4a6a8a', font:{ family:"'Share Tech Mono'",size:7 }, maxTicksLimit:5 },
+      grid: { color:'rgba(14,42,74,.5)' },
+    },
+    y: {
+      ticks:{ color:'#4a6a8a', font:{ family:"'Share Tech Mono'",size:7 } },
+      grid: { color:'rgba(14,42,74,.5)' },
+    },
+  },
+};
+
+function redrawCharts() {
+  const grid = document.getElementById('charts-grid');
+  Object.values(chartMap).forEach(c => { try { c.destroy(); } catch(e){} });
+  chartMap = {}; grid.innerHTML = '';
+
+  const loaded = sources.filter(s => s.data?.rows?.length > 0);
+
+  if (!loaded.length) {
+    grid.innerHTML = `<div class="welcome-card">
+      <div class="w-icon">📭</div>
+      <h2>No data to display</h2>
+      <p>Configure sources in the Sources tab, then tap ▶ LOAD.</p>
+    </div>`;
+    return;
+  }
+
+  CHART_GROUPS.forEach(group => {
+    const card = document.createElement('div');
+    card.className = 'chart-card';
+
+    const legendHTML = loaded.map(src => {
+      const c = SOURCE_COLORS[src.colorIdx];
+      const short = (src.sheetName||'').replace('Data_','') || 'S'+src.id;
+      return `<div class="legend-pill">
+        <div class="legend-swatch" style="background:${c.stroke};box-shadow:0 0 4px ${c.stroke}88;"></div>
+        S${src.id}·${short}
+      </div>`;
+    }).join('');
+
+    card.innerHTML = `
+      <div class="card-header">
+        <div class="card-title">${group.title}</div>
+        <div class="card-legend">${legendHTML}</div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="canvas-${group.id}"></canvas>
+      </div>`;
+    grid.appendChild(card);
+
+    renderChart(group, card.querySelector('canvas'), loaded);
+  });
+}
+
+function renderChart(group, canvas, loaded) {
+  const datasets = [];
+  loaded.forEach(src => {
+    const rows  = src.data.rows;
+    const color = SOURCE_COLORS[src.colorIdx];
+    const lbl   = `S${src.id}·${(src.sheetName||'').replace('Data_','')}`;
+
+    if (group.multiLine) {
+      const subC = genSubColors(color.stroke, group.keys.length);
+      group.keys.forEach((key, ki) => {
+        const pts = rows.map(r=>({x:new Date(r['Timestamp']),y:parseFloat(r[key])})).filter(p=>!isNaN(p.y));
+        if (!pts.length) return;
+        datasets.push({
+          label:`${group.subLabels?.[ki]??key} [${lbl}]`, data:pts,
+          borderColor:subC[ki], backgroundColor:hexRgba(subC[ki],.07),
+          borderWidth:1.5, pointRadius:pts.length>80?0:1.5, pointHoverRadius:4,
+          fill:false, tension:.3,
+        });
+      });
+    } else {
+      const pts = rows.map(r=>({x:new Date(r['Timestamp']),y:parseFloat(r[group.keys[0]])})).filter(p=>!isNaN(p.y));
+      if (!pts.length) return;
+      datasets.push({
+        label:lbl, data:pts,
+        borderColor:color.stroke, backgroundColor:color.fill,
+        borderWidth:1.7, pointRadius:pts.length>80?0:1.5, pointHoverRadius:4,
+        fill:true, tension:.3,
+      });
+    }
+  });
+
+  if (!datasets.length) {
+    canvas.parentElement.innerHTML='<div class="empty-state"><div style="font-size:1.5rem">📉</div><div>No data</div></div>';
+    return;
+  }
+
+  const opts = JSON.parse(JSON.stringify(BASE_OPTS));
+  if (group.unit) opts.scales.y.title = { display:true, text:group.unit, color:'#4a6a8a', font:{family:"'Share Tech Mono'",size:7} };
+  if (datasets.length > 6) opts.plugins.legend.position = 'bottom';
+
+  chartMap[group.id] = new Chart(canvas, { type:'line', data:{datasets}, options:opts });
+}
+
+// ═══════════════════════════════════════════════════
+//  COLOUR UTILS
+// ═══════════════════════════════════════════════════
+function genSubColors(hex, n) {
+  return Array.from({length:n},(_,i)=>i===0?hex:shiftHue(hex,[0,48,100,160,220,280][i]??i*55));
+}
+function shiftHue(hex,deg){
+  const r=parseInt(hex.slice(1,3),16)/255,g=parseInt(hex.slice(3,5),16)/255,b=parseInt(hex.slice(5,7),16)/255;
+  const mx=Math.max(r,g,b),mn=Math.min(r,g,b);let h,s,l=(mx+mn)/2;
+  if(mx===mn){h=s=0;}else{const d=mx-mn;s=l>.5?d/(2-mx-mn):d/(mx+mn);
+    if(mx===r)h=((g-b)/d+(g<b?6:0))/6;else if(mx===g)h=((b-r)/d+2)/6;else h=((r-g)/d+4)/6;}
+  h=(h*360+deg)%360/360;return hsl2hex(h,s,l);
+}
+function hsl2hex(h,s,l){let r,g,b;if(!s){r=g=b=l;}else{const q=l<.5?l*(1+s):l+s-l*s,p=2*l-q;r=h2r(p,q,h+1/3);g=h2r(p,q,h);b=h2r(p,q,h-1/3);}return '#'+[r,g,b].map(x=>Math.round(x*255).toString(16).padStart(2,'0')).join('');}
+function h2r(p,q,t){if(t<0)t+=1;if(t>1)t-=1;if(t<1/6)return p+(q-p)*6*t;if(t<1/2)return q;if(t<2/3)return p+(q-p)*(2/3-t)*6;return p;}
+function hexRgba(hex,a){return `rgba(${parseInt(hex.slice(1,3),16)},${parseInt(hex.slice(3,5),16)},${parseInt(hex.slice(5,7),16)},${a})`;}
+
+// ═══════════════════════════════════════════════════
+//  STATUS & TOAST
+// ═══════════════════════════════════════════════════
+function setStatus(state) {
+  const dot=document.getElementById('status-dot'),txt=document.getElementById('status-text');
+  dot.className='status-dot';
+  if(state==='loading'){dot.classList.add('idle');txt.textContent='LOADING';}
+  else if(state==='live')txt.textContent='LIVE';
+  else if(state==='error'){dot.classList.add('error');txt.textContent='ERROR';}
+  else{dot.classList.add('idle');txt.textContent='IDLE';}
+}
+
+let _tt;
+function showToast(msg){
+  const el=document.getElementById('toast');
+  el.textContent=msg;el.classList.add('show');
+  clearTimeout(_tt);_tt=setTimeout(()=>el.classList.remove('show'),3000);
+}
+
+// ═══════════════════════════════════════════════════
+//  AUTO REFRESH
+// ═══════════════════════════════════════════════════
+function setAutoRefresh(){
+  clearInterval(autoTimer);
+  const s=parseInt(document.getElementById('interval-select').value);
+  if(s>0) autoTimer=setInterval(fetchAll,s*1000);
+}
+
+// ═══════════════════════════════════════════════════
+//  SERVICE WORKER REGISTRATION
+// ═══════════════════════════════════════════════════
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js')
+      .then(reg => console.log('SW registered:', reg.scope))
+      .catch(err => console.warn('SW failed:', err));
+  });
+}
+
+// ═══════════════════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════════════════
+loadSources();
+renderSourcesList();
+setAutoRefresh();
+
+// If sources were restored from storage, auto-fetch on load
+if (sources.some(s => s.url && s.sheetName)) {
+  setTimeout(fetchAll, 800);
+}
+</script>
+</body>
+</html>
